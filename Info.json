@@ -1,9 +1,9 @@
 {
   "name": "Polyscript",
   "identifier": "app.polyscript.iina-plugin",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "ghRepo": "yan0f/polyplugin",
-  "ghVersion": 28,
+  "ghVersion": 29,
   "description": "Dual subtitles, dictionary and Google word pronunciation for IINA",
   "author": {
     "name": "Polyscript"
@@ -34,6 +34,7 @@
     "autoPickSourceSubtitles": true,
     "useNativeSubsWhenAvailable": true,
     "secondaryTargetLang": "",
+    "alwaysShowSecondary": false,
     "showSourceSubtitles": false,
     "hideNativeSubtitleRendering": true,
     "settingsRevision": 0

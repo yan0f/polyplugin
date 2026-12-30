@@ -243,3 +243,6 @@ const subtitleLanguages = {
   "zh-TW": "Chinese (Traditional)",
   zu: "Zulu"
 };
+
+// The settings webview loads this file directly as a classic script.
+if (typeof module !== "undefined") module.exports = subtitleLanguages;

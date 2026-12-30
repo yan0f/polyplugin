@@ -22,14 +22,20 @@ If GitHub install fails, download the packaged release from:
 - Open a video with embedded subtitles or load an `.srt` file.
 - Open the Polyscript sidebar or IINA Settings → Plugins → Polyscript → Settings
   to choose languages and configure sentence mode. Changes apply to open players.
-- Click a word to pause playback. While its dictionary entry is open, the
-  current text from IINA’s secondary subtitle track temporarily replaces the
-  plugin’s second line. Click the same word again to resume playback.
-  Selecting another word switches entries while playback stays paused.
-- IINA’s secondary delay applies independently to the selected secondary track
-  and to a separate original subtitle file. A translation of the primary cue
-  stays synchronized with that cue. The dictionary uses IINA’s secondary
-  position when set, or places the line under the primary text at position 0.
+- Use IINA’s visibility switches to enable each selected subtitle track independently.
+  Hiding the primary track also hides the plugin’s primary line.
+- By default, the enabled IINA secondary track appears whenever playback pauses.
+  Enable **Always show enabled IINA secondary subtitles** to see it during playback too.
+  The secondary line follows IINA’s secondary delay and position. At position 0
+  it appears below the primary line.
+- To translate the second line automatically, select a language under
+  **Auto-translate when the IINA second track is off**. Choose **Off** to disable it.
+  An enabled IINA secondary track takes priority, including gaps between its cues.
+- Click a word to pause playback and open its dictionary entry. Click the same
+  word again to resume. Selecting another word switches entries while paused.
+- With **Hide native subtitles** enabled, the plugin temporarily sets mpv’s
+  subtitle scale to zero to prevent duplicate text. It uses the original scale
+  for the overlay and restores it when the overlay is switched off.
 - Adjust the subtitle font, colors, size and position in IINA Settings → Subtitles.
 - Google Translate receives text for translations, readings and dictionary lookups.
   Click the speaker next to a reading in the subtitles or dictionary to send
@@ -45,10 +51,25 @@ npm test
 npm run build
 ```
 
-Edit the runtime in `src/index.js` and `src/global.js` and the settings page in
-`src/settings/`. Both use `src/settings/languages.js`. The build creates
-`build/polyscript-<version>.iinaplgz`. Open the package in IINA to test it.
-The runtime paths under `dist/` exist inside the package only.
+The build bundles the ES modules from `src/index.js` into one player script
+with esbuild. Tests use the same bundler in a separate VM for each player.
+The package is written to `build/polyscript-<version>.iinaplgz`. Open it in
+IINA to test the plugin. Generated files under `dist/` exist only in the package.
+
+## Source layout
+
+- `src/index.js` starts the player and registers IINA events. `src/global.js`
+  is IINA’s separate global entry point.
+- `src/player/` handles mpv properties, track selection, visibility, sentence
+  mode, menu commands and preferences.
+- `src/subtitles/` parses and formats cues, extracts tracks with FFmpeg,
+  matches timestamps and updates playback.
+- `src/translation/` handles Google requests, batching, line and file
+  translation, secondary translations and caches.
+- `src/dictionary/` handles word lookup, segmentation, readings and speech.
+- `src/overlay/` renders subtitles and dictionary cards and handles interaction.
+- `src/settings/` contains the settings and sidebar webview. Its language
+  list is shared with the player.
 
 ## Releases
 

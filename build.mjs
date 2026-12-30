@@ -1,3 +1,4 @@
+import { bundlePlayer } from "./bundle.mjs";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, renameSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -6,7 +7,7 @@ const info = JSON.parse(readFileSync("Info.json", "utf8"));
 if (!/^\d+\.\d+\.\d+$/.test(info.version) || !Number.isInteger(info.ghVersion)) {
   throw new Error("Invalid release metadata in Info.json");
 }
-for (const script of ["src/index.js", "src/global.js", "src/settings/languages.js", "src/settings/index.js"]) {
+for (const script of ["src/global.js", "src/settings/languages.js", "src/settings/index.js"]) {
   execFileSync(process.execPath, ["--check", script]);
 }
 
@@ -26,8 +27,7 @@ try {
   ]) {
     copyFileSync(source, join(staging, target));
   }
-  const runtime = ["src/settings/languages.js", "src/index.js"].map(path => readFileSync(path, "utf8")).join("\n");
-  writeFileSync(join(staging, info.entry), runtime);
+  writeFileSync(join(staging, info.entry), `(() => {\n${bundlePlayer()}\n})();\n`);
   execFileSync(process.execPath, ["--check", join(staging, info.entry)]);
   const temp = resolve(staging, "plugin.iinaplgz");
   execFileSync("zip", ["-qr", temp, "Info.json", "LICENSE", "dist"], { cwd: staging });

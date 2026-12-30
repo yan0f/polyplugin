@@ -14,8 +14,10 @@
       <legend>Subtitles</legend>
       <label><input type="checkbox" name="polyscriptEnabled"> Show the subtitle overlay</label>
       <label>Primary language <select name="targetLang"></select></label>
-      <label>Second language <select name="secondaryTargetLang"><option value="">Off</option></select></label>
-      <label><input type="checkbox" name="showSourceSubtitles"> Show the original when the second language is off</label>
+      <label><input type="checkbox" name="alwaysShowSecondary"> Always show enabled IINA secondary subtitles</label>
+      <p>By default, the second track appears only while paused.</p>
+      <label>Auto-translate when the IINA second track is off <select name="secondaryTargetLang"><option value="">Off</option></select></label>
+      <label><input type="checkbox" name="showSourceSubtitles"> Show original when both the second track and auto-translation are off</label>
       <label><input type="checkbox" name="useNativeSubsWhenAvailable"> Prefer an existing track in the primary language</label>
       <label><input type="checkbox" name="autoPickSourceSubtitles"> Select a source track automatically</label>
       <label><input type="checkbox" name="autoLoadSubtitles"> Translate the subtitle file when opening a video</label>

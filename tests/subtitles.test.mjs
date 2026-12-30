@@ -4,9 +4,9 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { JSDOM } from "jsdom";
 
-// Expose the bundle's local functions in a fresh sandbox per player.
-const runtime = readFileSync("src/settings/languages.js", "utf8") + readFileSync("src/index.js", "utf8")
-  .replace(/^\(\(\) => \{/, "").replace(/\}\)\(\);\s*$/, "");
+import { bundlePlayer } from "../bundle.mjs";
+
+const runtime = bundlePlayer();
 function player() {
   const props = { "time-pos": 0, "sub-delay": 0, "sub-text": "" };
   const frames = [];
@@ -31,12 +31,13 @@ function player() {
     }
   });
   vm.runInContext(runtime, ctx);
+  ctx.options.polyscriptEnabled = true;
+  ctx.subtitlesState.usingNativeTargetSubs = true;
+  ctx.overlayState.overlayLoaded = true;
   Object.assign(ctx, {
-    polyscriptEnabled: true, usingNativeTargetSubs: true, overlayLoaded: true,
-    getSelectedSubTrack: () => ({ id: 1 }), maybeResyncNativeSubtitleVisibility: noop,
+    getSelectedSubTrack: () => ({ id: 1 }),
     enqueueWordInfo: noop, fetchTransliterationBatch: noop,
     prefetchUpcomingTransliterations: noop, prefetchExactTimelineTranslations: noop,
-    targetLang: "en", secondaryTargetLang: ""
   });
   function tick(seconds, text = "") {
     props["time-pos"] = seconds;
@@ -50,12 +51,12 @@ test("continuous live text renders once, a gap and a quick change start new cues
   const { ctx, frames, tick } = player();
   for (let i = 0; i < 30; i++) tick(i / 10, "Hello");
   assert.equal(frames.length, 1);
-  const cues = new Set([ctx.lastRenderedCueToken]);
+  const cues = new Set([ctx.subtitlesState.lastRenderedCueToken]);
   tick(3);
   tick(3.1, "Hello");
-  cues.add(ctx.lastRenderedCueToken);
+  cues.add(ctx.subtitlesState.lastRenderedCueToken);
   tick(3.2, "Bye");
-  cues.add(ctx.lastRenderedCueToken);
+  cues.add(ctx.subtitlesState.lastRenderedCueToken);
   assert.equal(cues.size, 3);
   assert.match(frames.at(-1), /Bye/);
 });
@@ -78,44 +79,44 @@ for (const delay of [1.5, -0.5, 0]) {
   test("file cue boundaries with delay " + delay, () => {
     const { ctx, props, tick } = player();
     props["sub-delay"] = delay;
-    ctx.subtitleEntries = [{ startMs: 2000, endMs: 3000, content: "Hello" }];
+    ctx.subtitlesState.subtitleEntries = [{ startMs: 2000, endMs: 3000, content: "Hello" }];
     tick(1.99 + delay, "stale");
-    assert.equal(ctx.lastRenderedText, "");
+    assert.equal(ctx.subtitlesState.lastRenderedText, "");
     tick(2 + delay);
-    assert.equal(ctx.lastRenderedText, "Hello");
+    assert.equal(ctx.subtitlesState.lastRenderedText, "Hello");
     tick(3 + delay);
-    assert.equal(ctx.lastRenderedText, "");
+    assert.equal(ctx.subtitlesState.lastRenderedText, "");
   });
 }
 
 for (const mode of ["live", "file", "cached"]) {
   test(mode + " primary displays before secondary and updates once", async () => {
     const { ctx, frames, tick } = player();
-    ctx.secondaryTargetLang = "fr";
+    ctx.options.secondaryTargetLang = "fr";
     let resolve;
     ctx.translateText = () => new Promise(done => { resolve = done; });
-    if (mode === "file") ctx.subtitleEntries = [{ startMs: 0, endMs: 5000, content: "Hello" }];
+    if (mode === "file") ctx.subtitlesState.subtitleEntries = [{ startMs: 0, endMs: 5000, content: "Hello" }];
     if (mode === "cached") {
-      ctx.usingNativeTargetSubs = false;
+      ctx.subtitlesState.usingNativeTargetSubs = false;
       ctx.lineTranslationCache.set("Hello", "Hi");
     }
     tick(1, "Hello");
-    assert.equal(ctx.lastRenderedText, mode === "cached" ? "Hi" : "Hello");
-    assert.equal(ctx.lastRenderedSourceText, "");
-    const cue = ctx.lastRenderedCueToken;
+    assert.equal(ctx.subtitlesState.lastRenderedText, mode === "cached" ? "Hi" : "Hello");
+    assert.equal(ctx.subtitlesState.lastRenderedSourceText, "");
+    const cue = ctx.subtitlesState.lastRenderedCueToken;
     resolve("Bonjour");
     await new Promise(setImmediate);
     ctx.runPendingRender();
     tick(1.1, "Hello");
-    assert.equal(ctx.lastRenderedSourceText, "Bonjour");
+    assert.equal(ctx.subtitlesState.lastRenderedSourceText, "Bonjour");
     assert.equal(frames.length, 2);
-    assert.equal(ctx.lastRenderedCueToken, cue);
+    assert.equal(ctx.subtitlesState.lastRenderedCueToken, cue);
   });
 }
 
 test("late secondary cannot replace the next cue", async () => {
   const { ctx, tick, frames } = player();
-  ctx.secondaryTargetLang = "fr";
+  ctx.options.secondaryTargetLang = "fr";
   const pending = new Map();
   ctx.translateText = text => new Promise(done => pending.set(text, done));
   tick(0, "One");
@@ -123,30 +124,30 @@ test("late secondary cannot replace the next cue", async () => {
   pending.get("One")("Un");
   await new Promise(setImmediate);
   ctx.runPendingRender();
-  assert.equal(ctx.lastRenderedText, "Two");
-  assert.equal(ctx.lastRenderedSourceText, "");
+  assert.equal(ctx.subtitlesState.lastRenderedText, "Two");
+  assert.equal(ctx.subtitlesState.lastRenderedSourceText, "");
   assert.equal(frames.length, 2);
 });
 
 test("primary translation finishing between polls only renders once", async () => {
   const { ctx, tick, frames } = player();
-  ctx.usingNativeTargetSubs = false;
+  ctx.subtitlesState.usingNativeTargetSubs = false;
   ctx.translateText = async () => "Hi";
   tick(1, "Hello");
   await new Promise(setImmediate);
   tick(1.1, "Hello");
   ctx.runPendingRender();
-  assert.equal(ctx.lastRenderedText, "Hi");
+  assert.equal(ctx.subtitlesState.lastRenderedText, "Hi");
   assert.equal(frames.length, 1);
 });
 
 test("paused live cue stays visible without repeating after eight seconds", () => {
   const { ctx, tick, frames } = player();
   tick(1, "Hello");
-  ctx.subFirstShownAt -= 9000;
+  ctx.subtitlesState.subFirstShownAt -= 9000;
   ctx.mpv.getFlag = () => true;
   tick(1, "Hello");
-  assert.equal(ctx.lastRenderedText, "Hello");
+  assert.equal(ctx.subtitlesState.lastRenderedText, "Hello");
   assert.equal(frames.length, 1);
 });
 
@@ -164,8 +165,9 @@ function dictionary(t) {
     onMessage: (name, fn) => plugin.set(name, fn),
     simpleMode: noop, show: noop, setOpacity: noop
   });
+  ctx.overlayState.overlayLoaded = false;
+  ctx.overlayState.iinaWindowLoaded = true;
   Object.assign(ctx, {
-    overlayLoaded: false, iinaWindowLoaded: true,
     applyAppearanceSettings: noop, syncNativeSubtitleVisibility: noop
   });
   ctx.ensureOverlayLoaded();
@@ -245,13 +247,13 @@ test("leave timer cancels on re-entry and cannot close a different card", async 
 
 test("native video click closes the card without consuming the player action", t => {
   const { words, open, events, ctx } = dictionary(t);
-  const cue = ctx.lastRenderedCueToken;
+  const cue = ctx.subtitlesState.lastRenderedCueToken;
   words[0].click();
   assert.equal(open().length, 1);
   assert.equal(events.get("videoClick")(), false);
   assert.equal(open().length, 0);
   assert.equal(events.get("videoClick")(), false);
-  assert.equal(ctx.lastRenderedCueToken, cue);
+  assert.equal(ctx.subtitlesState.lastRenderedCueToken, cue);
 });
 
 test("resuming playback closes a card even when the subtitle stays the same", t => {
@@ -359,17 +361,18 @@ test("native visibility is restored without modifying the player's style or posi
   props["secondary-sid"] = "2";
   Object.assign(props, {
     "sub-visibility": "yes", "secondary-sub-visibility": "no",
-    "sub-font-size": 40, "sub-pos": 95, "sub-color": "#FFFFFFFF",
+    "sub-scale": 1.5, "sub-font-size": 40, "sub-pos": 95, "sub-color": "#FFFFFFFF",
     "sub-back-color": "#AF000000", "sub-outline-size": 2
   });
   const expected = { ...props };
   ctx.syncNativeSubtitleVisibility();
-  assert.equal(props["sub-visibility"], "no");
+  assert.equal(props["sub-visibility"], "yes");
+  assert.equal(props["sub-scale"], 0);
   props["sub-color"] = expected["sub-color"] = "#FFFF0000";
   ctx.overlay.setStyle = () => {};
   ctx.applyAppearanceSettings();
   ctx.syncNativeSubtitleVisibility();
-  ctx.polyscriptEnabled = false;
+  ctx.options.polyscriptEnabled = false;
   ctx.syncNativeSubtitleVisibility();
   assert.deepEqual(props, expected);
 });
@@ -437,22 +440,23 @@ test("players apply preferences once per revision and only retranslate for a pri
   ctx.iina.preferences.get = key => values[key];
   ctx.iina.overlay.setStyle = () => {};
   let jobs = 0;
+  ctx.overlayState.iinaWindowLoaded = true;
   Object.assign(ctx, {
-    iinaWindowLoaded: true, buildMenu() {}, translateCurrentSubtitleFile() { jobs++; }
+    buildMenu() {}, translateCurrentSubtitleFile() { jobs++; }
   });
   Object.assign(values, { settingsRevision: 1, targetLang: "ru", secondaryTargetLang: "de",
     segmentationEnabled: false, sentenceMode: true });
   ctx.refreshPluginSettings();
   ctx.refreshPluginSettings();
-  assert.equal(ctx.targetLang, "ru");
-  assert.equal(ctx.secondaryTargetLang, "de");
-  assert.equal(ctx.segmentationEnabledSetting, false);
-  assert.equal(ctx.sentenceMode, true);
+  assert.equal(ctx.options.targetLang, "ru");
+  assert.equal(ctx.options.secondaryTargetLang, "de");
+  assert.equal(ctx.options.segmentationEnabledSetting, false);
+  assert.equal(ctx.options.sentenceMode, true);
   assert.equal(jobs, 1);
   Object.assign(values, { settingsRevision: 2, secondaryTargetLang: "", showSourceSubtitles: true });
   ctx.refreshPluginSettings();
-  assert.equal(ctx.showSourceSubtitles, true);
-  assert.equal(ctx.secondaryTargetLang, "");
+  assert.equal(ctx.options.showSourceSubtitles, true);
+  assert.equal(ctx.options.secondaryTargetLang, "");
   assert.equal(jobs, 1);
 });
 
@@ -465,8 +469,9 @@ test("sidebar and Settings share the form and synchronize changes in both direct
   prefs.get = name => values[name];
   prefs.set = (key, value) => { values[key] = value; };
   ctx.iina.overlay.setStyle = () => {};
+  ctx.overlayState.iinaWindowLoaded = true;
   Object.assign(ctx, {
-    iinaWindowLoaded: true, buildMenu() {}, translateCurrentSubtitleFile() {},
+    buildMenu() {}, translateCurrentSubtitleFile() {},
     sidebar: {
       loadFile(path) {
         assert.equal(path, manifest.preferencesPage);
@@ -508,11 +513,16 @@ test("sidebar and Settings share the form and synchronize changes in both direct
       assert.equal(field.value, page[field.name].value, field.name);
       assert.equal(field.checked, page[field.name].checked, field.name);
     }
+    assert.equal(panel.alwaysShowSecondary.checked, false);
+    panel.alwaysShowSecondary.click();
+    await refresh();
+    assert.equal(page.alwaysShowSecondary.checked, true);
+    assert.equal(ctx.options.alwaysShowSecondary, true);
     panel.targetLang.value = "ru";
     panel.targetLang.dispatchEvent(new sidebar.Event("change", { bubbles: true }));
     await refresh();
     assert.equal(page.targetLang.value, "ru");
-    assert.equal(ctx.targetLang, "ru");
+    assert.equal(ctx.options.targetLang, "ru");
     panel.sentenceAutoResumeDelay.value = "4.5";
     panel.sentenceAutoResumeDelay.dispatchEvent(new sidebar.Event("input", { bubbles: true }));
     page.sentenceMode.click();
@@ -534,7 +544,7 @@ test("sidebar and Settings share the form and synchronize changes in both direct
 test("subtitle and dictionary readings pronounce the original word without toggling the card", async t => {
   const { ctx, tick, document, open, messages } = dictionary(t);
   const calls = [], deleted = [];
-  ctx.targetLang = "ru";
+  ctx.options.targetLang = "ru";
   ctx.http = { download: async (url, path) => calls.push([url, path]) };
   ctx.utils.resolvePath = path => path.replace("@tmp", "/tmp");
   ctx.utils.exec = async (command, args) => {
@@ -618,12 +628,12 @@ test("opening a definition pauses once, cancels sentence resume and shows the se
   assert.equal(secondary(), null);
   let pauses = 0;
   ctx.core.pause = () => { pauses++; props.pause = "yes"; };
-  ctx.sentenceResumeTimer = 73;
-  ctx.sentencePausedByPlugin = true;
+  ctx.subtitlesState.sentenceResumeTimer = 73;
+  ctx.subtitlesState.sentencePausedByPlugin = true;
   words[0].click();
   assert.equal(pauses, 1);
-  assert.equal(ctx.sentenceResumeTimer, null);
-  assert.equal(ctx.sentencePausedByPlugin, false);
+  assert.equal(ctx.subtitlesState.sentenceResumeTimer, null);
+  assert.equal(ctx.subtitlesState.sentencePausedByPlugin, false);
   assert.equal(secondary().textContent, "Привет, мир!");
   assert.ok(secondary().classList.contains("ps-line-source"));
   words[1].click();
@@ -664,10 +674,12 @@ test("IINA secondary temporarily replaces the plugin line and survives late rend
   props["secondary-sub-text"] = "";
   events.get("mpv.secondary-sub-text.changed")();
   assert.equal(extra(), null);
-  assert.equal(regular.style.display, "");
+  assert.equal(regular.style.display, "none");
   props["secondary-sub-text"] = "Hello Hello";
   events.get("mpv.secondary-sub-text.changed")();
   assert.equal(extra(), null);
+  props["secondary-sub-visibility"] = "no";
+  events.get("mpv.secondary-sub-visibility.changed")();
   document.body.click();
   ctx.runPendingRender();
   assert.equal(document.querySelector(".ps-line-source").textContent, "Salut");
@@ -678,8 +690,8 @@ test("IINA track selection survives overlay visibility changes", () => {
   Object.assign(props, {"secondary-sid": "2", "secondary-sub-visibility": "yes"});
   ctx.syncNativeSubtitleVisibility();
   assert.equal(props["secondary-sid"], "2");
-  assert.equal(props["secondary-sub-visibility"], "no");
-  ctx.polyscriptEnabled = false;
+  assert.equal(props["secondary-sub-visibility"], "yes");
+  ctx.options.polyscriptEnabled = false;
   ctx.syncNativeSubtitleVisibility();
   assert.equal(props["secondary-sid"], "2");
   assert.equal(props["secondary-sub-visibility"], "yes");
@@ -719,9 +731,9 @@ test("only clicking the word with the open card resumes playback", t => {
 
 test("the separate source file follows secondary delay within a single paused primary cue", () => {
   const { ctx, props, events, tick, frames } = player();
-  ctx.showSourceSubtitles = true;
-  ctx.subtitleEntries = [{ startMs: 1000, endMs: 6000, content: "Primary" }];
-  ctx.sourceSubtitleEntries = [
+  ctx.options.showSourceSubtitles = true;
+  ctx.subtitlesState.subtitleEntries = [{ startMs: 1000, endMs: 6000, content: "Primary" }];
+  ctx.subtitlesState.sourceSubtitleEntries = [
     { startMs: 1000, endMs: 2000, content: "First" },
     { startMs: 2000, endMs: 3000, content: "Second" }
   ];
@@ -729,14 +741,14 @@ test("the separate source file follows secondary delay within a single paused pr
   props["secondary-sub-delay"] = 0;
   ctx.mpv.getFlag = () => true;
   tick(2.5);
-  assert.equal(ctx.lastRenderedSourceText, "Second");
-  const token = ctx.lastRenderedCueToken;
+  assert.equal(ctx.subtitlesState.lastRenderedSourceText, "Second");
+  const token = ctx.subtitlesState.lastRenderedCueToken;
   for (const [delay, line] of [[0.5, "Second"], [0.501, "First"], [2, ""], [-0.499, "Second"], [-0.5, ""]]) {
     props["secondary-sub-delay"] = delay;
     events.get("mpv.secondary-sub-delay.changed")();
-    assert.equal(ctx.lastRenderedText, "Primary");
-    assert.equal(ctx.lastRenderedCueToken, token);
-    assert.equal(ctx.lastRenderedSourceText, line);
+    assert.equal(ctx.subtitlesState.lastRenderedText, "Primary");
+    assert.equal(ctx.subtitlesState.lastRenderedCueToken, token);
+    assert.equal(ctx.subtitlesState.lastRenderedSourceText, line);
   }
   assert.equal(frames.length, 5);
   tick(3.1);
@@ -745,24 +757,24 @@ test("the separate source file follows secondary delay within a single paused pr
 
 test("secondary file advances independently and translated pairs retain primary timing", () => {
   const { ctx, props, tick } = player();
-  ctx.showSourceSubtitles = true;
+  ctx.options.showSourceSubtitles = true;
   props["secondary-sub-delay"] = 1;
-  ctx.subtitleEntries = [{ startMs: 0, endMs: 5000, content: "Main", sourceContent: "" }];
-  ctx.sourceSubtitleEntries = [
+  ctx.subtitlesState.subtitleEntries = [{ startMs: 0, endMs: 5000, content: "Main", sourceContent: "" }];
+  ctx.subtitlesState.sourceSubtitleEntries = [
     { startMs: 0, endMs: 1000, content: "One" },
     { startMs: 1000, endMs: 2000, content: "Two" }
   ];
   tick(1.999);
-  assert.equal(ctx.lastRenderedSourceText, "One");
-  ctx.scheduleRender(ctx.lastRenderedText);
+  assert.equal(ctx.subtitlesState.lastRenderedSourceText, "One");
+  ctx.scheduleRender(ctx.subtitlesState.lastRenderedText);
   tick(2);
   ctx.runPendingRender();
-  assert.equal(ctx.lastRenderedSourceText, "Two");
+  assert.equal(ctx.subtitlesState.lastRenderedSourceText, "Two");
   tick(3);
-  assert.equal(ctx.lastRenderedSourceText, "");
-  ctx.usingFullFileTranslation = true;
+  assert.equal(ctx.subtitlesState.lastRenderedSourceText, "");
+  ctx.translationState.usingFullFileTranslation = true;
   tick(3.1);
-  assert.equal(ctx.lastRenderedSourceText, "One");
+  assert.equal(ctx.subtitlesState.lastRenderedSourceText, "One");
 });
 
 test("IINA already applies secondary delay to definition text, even while paused", t => {
@@ -794,4 +806,261 @@ test("a custom secondary position updates the definition line only", () => {
   props["secondary-sub-pos"] = 0;
   events.get("mpv.secondary-sub-pos.changed")();
   assert.match(css, /\.ps-definition-subtitle \{\s*\}/);
+});
+
+const sampleSrt = "1\n00:00:00,000 --> 00:00:10,000\nHello";
+function translationPlayer() {
+  const { ctx, tick } = player();
+  ctx.subtitlesState.usingNativeTargetSubs = false;
+  ctx.tryUseNativeTargetSubtitles = () => false;
+  ctx.options.autoLoadSubtitlesEnabled = false;
+  ctx.getSubtitleFilePath = () => "movie.srt";
+  ctx.subtitlesState.subtitleEntries = ctx.parseSrt(sampleSrt);
+  ctx.subtitlesState.subtitleEntriesSourceKey = ctx.getSelectedSubtitleSourceKey();
+  Object.assign(ctx.iina.file, { read: () => sampleSrt, exists: () => false, write() {} });
+  return { ctx, tick };
+}
+
+test("automatic file translation respects preferences and manual translation still works", async () => {
+  const { ctx } = translationPlayer();
+  let requests = 0;
+  ctx.translatePreparedSubtitleEntries = async () => { requests++; return ["Bonjour"]; };
+  assert.equal(ctx.maybeStartExactTimelineFullFileTranslation("initialize"), false);
+  assert.equal(requests, 0);
+  await ctx.translateCurrentSubtitleFile();
+  assert.equal(requests, 1);
+  assert.equal(ctx.subtitlesState.subtitleEntries[0].content, "Bonjour");
+});
+
+test("switching tracks discards an outstanding translation and frees the next job", async () => {
+  const { ctx, tick } = translationPlayer();
+  let finish;
+  ctx.translatePreparedSubtitleEntries = () => new Promise(resolve => { finish = resolve; });
+  const first = ctx.translateCurrentSubtitleFile();
+  ctx.getSelectedSubTrack = () => ({ id: 2 });
+  tick(1);
+  assert.equal(ctx.translationState.translatingFile, false);
+  ctx.translatePreparedSubtitleEntries = async () => ["New"];
+  await ctx.translateCurrentSubtitleFile();
+  finish(["Old"]);
+  await first;
+  assert.equal(ctx.subtitlesState.subtitleEntries[0].content, "New");
+});
+
+test("deselecting primary subtitles clears the active timeline", () => {
+  const { ctx, tick, frames } = player();
+  ctx.subtitlesState.subtitleEntries = ctx.parseSrt(sampleSrt);
+  tick(1);
+  ctx.getSelectedSubTrack = () => null;
+  ctx.options.autoPickSourceSubtitlesEnabled = false;
+  tick(2);
+  assert.equal(ctx.subtitlesState.subtitleEntries, null);
+  assert.doesNotMatch(frames.at(-1), /Hello/);
+});
+
+test("same source path with new contents gets a new translation cache", () => {
+  const { ctx } = player();
+  const path = raw => ctx.buildPreparedSubtitleCachePath(ctx.getPreparedSubtitleTranslationKey("a.srt", "de", raw));
+  assert.notEqual(path(sampleSrt), path(sampleSrt.replace("Hello", "Goodbye")));
+});
+
+test("extraction is shared within a file and refreshed when reopened", async () => {
+  const { ctx, events } = player();
+  ctx.iina.overlay.setStyle = () => {};
+  ctx.resolveFfmpegBinary = () => "ffmpeg";
+  ctx.iina.file.exists = () => true;
+  let calls = 0;
+  ctx.iina.utils.exec = async () => { calls++; return { status: 0 }; };
+  const [a,b] = await Promise.all([ctx.extractSrt("a.ass"), ctx.extractSrt("a.ass")]);
+  assert.equal(a,b);
+  assert.equal(calls,1);
+  events.get("iina.file-loaded")();
+  assert.notEqual(await ctx.extractSrt("a.ass"), a);
+  assert.equal(calls,2);
+});
+
+test("live sentence mode pauses once per transition and accepts the next line on resume", () => {
+  const { ctx, tick, props } = player();
+  ctx.mpv.getFlag = key => key === "pause" ? props.pause === "yes" : undefined;
+  ctx.options.sentenceMode = true;
+  tick(0, "One");
+  tick(1, "Two");
+  assert.equal(props.pause, "yes");
+  tick(1, "Two");
+  assert.equal(ctx.subtitlesState.lastSubtitleText, "One");
+  ctx.core.resume();
+  tick(1, "Two");
+  assert.equal(ctx.subtitlesState.lastSubtitleText, "Two");
+  tick(2, "Three");
+  assert.equal(props.pause, "yes");
+});
+
+test("disabling the plugin cancels a pending resume", () => {
+  const { ctx, props } = player();
+  let callback;
+  ctx.setTimeout = fn => { callback = fn; return 123; };
+  ctx.getSentenceSettings = () => ({ autoResume: true, delay: 2 });
+  ctx.mpv.getFlag = () => true;
+  ctx.buildMenu = () => {};
+  ctx.options.sentenceMode = true;
+  ctx.handleSentencePause(0);
+  ctx.setPolyscriptEnabled(false, false);
+  callback();
+  assert.equal(props.pause, "yes");
+  assert.equal(ctx.subtitlesState.sentenceResumeTimer, null);
+});
+
+test("a longer subtitle reappears after a nested cue ends", () => {
+  const { ctx } = player();
+  const entries = ctx.parseSrt(sampleSrt + "\n\n2\n00:00:02,000 --> 00:00:03,000\nShort");
+  assert.equal(ctx.findEntryAtTime(entries, 2500, 0).index, 1);
+  assert.equal(ctx.findEntryAtTime(entries, 4000, 1).entry.content, "Hello");
+});
+
+test("empty originals do not shift subsequent translations", async () => {
+  const { ctx } = player();
+  ctx.translationState.usingFullFileTranslation = ctx.options.showSourceSubtitles = true;
+  ctx.subtitlesState.subtitleEntries = ["", "B", "C"].map((sourceContent, i) => ({ sourceContent, startMs: i, endMs: i+1 }));
+  await ctx.ensureSourceSubtitleEntries();
+  const activeEntry = { index: 1, entry: ctx.subtitlesState.subtitleEntries[1] };
+  assert.equal(ctx.getSynchronizedSourceSubtitleText({ activeEntry }), "B");
+});
+
+test("a persisted dictionary from a different language is ignored", () => {
+  const { ctx } = player();
+  ctx.iina.file.read = () => JSON.stringify({ lang: "de", dict: { gift: { translation: "poison" } } });
+  ctx.loadPersistedTranslitCaches();
+  assert.equal(ctx.dictCache.has("gift"), false);
+});
+
+test("failed dictionary lookups can be retried", async () => {
+  const { ctx } = player();
+  ctx.safeHttpGet = async () => { throw Error("offline"); };
+  await ctx.fetchWordInfo("hello");
+  assert.equal(ctx.dictCache.has("hello"), false);
+  ctx.safeHttpGet = async () => ({ data: [[["hello"]]] });
+  await ctx.fetchWordInfo("hello");
+  assert.equal(ctx.dictCache.get("hello").translation, "hello");
+});
+
+test("cancellation prevents subsequent Google chunks", async () => {
+  const { ctx } = player();
+  let calls = 0;
+  ctx.chunkTextsForGoogle = texts => texts.map(combined => ({ combined, texts: [combined] }));
+  ctx.setTimeout = fn => fn();
+  ctx.translateText = async text => { calls++; ctx.cancelSubtitleTranslation(); return text; };
+  await ctx.translateBatch(["first", "second"], "fr");
+  assert.equal(calls, 1);
+});
+
+test("settings refresh prepares the timeline without starting a disabled file translation", async () => {
+  const { ctx } = translationPlayer();
+  let requests = 0;
+  ctx.translatePreparedSubtitleEntries = async () => { requests++; return ["Bonjour"]; };
+  await ctx.translateCurrentSubtitleFile({ automatic: true });
+  assert.equal(requests, 0);
+  assert.equal(ctx.subtitlesState.subtitleEntries[0].content, "Hello");
+  ctx.options.autoLoadSubtitlesEnabled = true;
+  assert.equal(ctx.maybeStartExactTimelineFullFileTranslation("initialize"), true);
+  assert.equal(requests, 1);
+});
+
+test("a live gap shorter than the display hold does not pause twice", () => {
+  const { ctx, tick, props } = player();
+  ctx.mpv.getFlag = key => key === "pause" ? props.pause === "yes" : undefined;
+  ctx.options.sentenceMode = true;
+  tick(0, "One");
+  tick(1, "");
+  assert.equal(props.pause, "yes");
+  ctx.core.resume();
+  tick(1, "");
+  tick(1.1, "");
+  tick(1.2, "Two");
+  assert.equal(props.pause, "no");
+  assert.equal(ctx.subtitlesState.lastSubtitleText, "Two");
+});
+
+test("visibility switches control selected tracks independently, including queued renders", () => {
+  const { ctx, props, events, frames, tick } = player();
+  Object.assign(props, { sid: "1", "sub-visibility": "yes", "secondary-sid": "2",
+    "secondary-sub-visibility": "yes", "secondary-sub-text": "Deux", pause: "yes" });
+  ctx.subtitlesState.subtitleEntries = ctx.parseSrt(sampleSrt);
+  tick(1);
+  assert.match(frames.at(-1), /Hello/);
+  assert.match(frames.at(-1), /Deux/);
+  ctx.scheduleRender("Old");
+  props["sub-visibility"] = "no";
+  events.get("mpv.sub-visibility.changed")();
+  ctx.runPendingRender();
+  assert.doesNotMatch(frames.at(-1), /Hello|Old/);
+  assert.match(frames.at(-1), /Deux/);
+  props["secondary-sub-visibility"] = "no";
+  events.get("mpv.secondary-sub-visibility.changed")();
+  assert.doesNotMatch(frames.at(-1), /Deux/);
+  props["sub-visibility"] = "yes";
+  events.get("mpv.sub-visibility.changed")();
+  assert.match(frames.at(-1), /Hello/);
+  assert.doesNotMatch(frames.at(-1), /Deux/);
+  assert.equal(props.sid, "1");
+  assert.equal(props["secondary-sid"], "2");
+});
+
+test("an ordinary pause shows the IINA secondary cue and resume hides it", t => {
+  const { props, document, events } = dictionary(t);
+  const line = () => document.querySelector(".ps-line-source")?.textContent;
+  Object.assign(props, { "secondary-sid": "2", "secondary-sub-visibility": "yes",
+    "secondary-sub-text": "Bonjour", pause: "no" });
+  events.get("mpv.secondary-sid.changed")();
+  assert.equal(line(), undefined);
+  props.pause = "yes";
+  events.get("mpv.pause.changed")();
+  assert.equal(line(), "Bonjour");
+  props["secondary-sub-text"] = "Salut";
+  events.get("mpv.secondary-sub-text.changed")();
+  assert.equal(line(), "Salut");
+  props.pause = "no";
+  events.get("mpv.pause.changed")();
+  assert.equal(line(), undefined);
+});
+
+test("always-show follows the native track across primary gaps and respects its switch", () => {
+  const { ctx, props, tick, events, frames } = player();
+  ctx.options.alwaysShowSecondary = true;
+  ctx.subtitlesState.subtitleEntries = ctx.parseSrt(sampleSrt);
+  Object.assign(props, { "secondary-sid": "2", "secondary-sub-visibility": "yes",
+    "secondary-sub-text": "Deux", pause: "no" });
+  tick(1);
+  assert.equal(ctx.subtitlesState.lastRenderedSourceText, "Deux");
+  tick(12);
+  assert.match(frames.at(-1), /Deux/);
+  assert.doesNotMatch(frames.at(-1), /Hello/);
+  props["secondary-sub-text"] = "Trois";
+  events.get("mpv.secondary-sub-text.changed")();
+  assert.match(frames.at(-1), /Trois/);
+  props["secondary-sub-visibility"] = "no";
+  events.get("mpv.secondary-sub-visibility.changed")();
+  assert.doesNotMatch(frames.at(-1), /Trois/);
+});
+
+test("secondary auto-translation runs only when IINA secondary is off, including silent gaps", async () => {
+  const { ctx, props, tick, events } = player();
+  ctx.options.secondaryTargetLang = "fr";
+  const requests = [];
+  ctx.translateText = async (text, lang) => { requests.push([text, lang]); return "Bonjour"; };
+  Object.assign(props, { "secondary-sid": "2", "secondary-sub-visibility": "yes",
+    "secondary-sub-text": "", pause: "no" });
+  tick(1, "Hello");
+  assert.deepEqual(requests, []);
+  props["secondary-sub-visibility"] = "no";
+  events.get("mpv.secondary-sub-visibility.changed")();
+  await new Promise(setImmediate);
+  ctx.runPendingRender();
+  assert.deepEqual(requests, [["Hello", "fr"]]);
+  assert.equal(ctx.subtitlesState.lastRenderedSourceText, "Bonjour");
+  props["secondary-sub-visibility"] = "yes";
+  events.get("mpv.secondary-sub-visibility.changed")();
+  assert.equal(ctx.subtitlesState.lastRenderedSourceText, "");
+  props["secondary-sid"] = "no";
+  events.get("mpv.secondary-sid.changed")();
+  assert.equal(ctx.subtitlesState.lastRenderedSourceText, "Bonjour");
 });
