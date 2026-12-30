@@ -960,6 +960,7 @@
   var {
     core,
     event,
+    input,
     console,
     menu,
     mpv,
@@ -1066,7 +1067,6 @@
   var BASE_MIN_SUB_DISPLAY_MS = 800;
   var PER_CHAR_MS = 30;
   var MAX_MIN_SUB_DISPLAY_MS = 3500;
-  var MAX_SUB_DISPLAY_MS = 8e3;
   var FILE_TIMELINE_SUBTITLE_POLL_MS = 8;
   var FILE_TIMELINE_SENTENCE_PAUSE_LEAD_MS = 120;
   var LIVE_SUBTITLE_POLL_MS = 100;
@@ -1111,9 +1111,9 @@
   var subFirstShownAt = 0;
   var subLastDisplayedText = "";
   var subLastDisplayedSub = null;
-  var subSuppressedText = "";
+  var liveCueSequence = 0;
+  var liveCueActive = false;
   var subLastDisplayedCueToken = "";
-  var subSuppressedCueToken = "";
   var lastSourceOverlayText = "";
   var lastCueSecondarySourceText = "";
   var lastRenderedSourceText = "";
@@ -1132,8 +1132,8 @@
   var originalSubVisibility = { captured: false, primary: null, secondary: null };
   var originalPrimarySubStyle = { captured: false, color: null, outlineColor: null, backColor: null, outlineSize: null };
   var lastNativeSubtitleSuppressionMode = "none";
-  var lastHoverWord = "";
-  var lastHoverLine = "";
+  var lastClickedWord = "";
+  var lastClickedLine = "";
   var lastOverlayInteractionAt = 0;
   var ttsActive = false;
   var ttsQueued = null;
@@ -2125,9 +2125,6 @@
         cursor: pointer;
         transition: background-color 80ms ease;
       }
-      .ps-line:hover {
-        background: rgba(255, 255, 255, 0.08);
-      }
       .ps-line-source {
         /* preset.secondary does not exist (pre-existing bug: English inherited primary size);
            derive secondary size from primary so hierarchy actually applies. */
@@ -2147,7 +2144,7 @@
         position: relative;
         pointer-events: auto;
       }
-      /* Segmentation OFF: word containers remain for hover/dictionary interaction, but all
+      /* Segmentation OFF: word containers remain for click/dictionary interaction, but all
          visual grouping is removed so the line reads as natural, unbroken subtitles. */
       .ps-container[data-segmentation="off"] .ps-word-container {
         margin: 0;
@@ -2201,10 +2198,6 @@
         border-radius: 2px;
         position: relative;
         display: inline-block;
-      }
-      .ps-word:hover {
-        background: rgba(255,255,255,0.2);
-        color: #4ade80;
       }
       .ps-tooltip {
         position: absolute;
@@ -2451,6 +2444,7 @@
         }
       });
     }
+    resetCueTracking();
     lastRenderedText = "";
     lastRenderedSourceText = "";
     lastRenderedCueToken = "";
@@ -2523,7 +2517,7 @@
     pendingRenderSourceText = "";
     pendingRenderCueToken = "";
     if (cueToken && cueToken !== subLastDisplayedCueToken) return;
-    if (toRender) renderCuePairOrPrimaryOnly(toRender, sourceText);
+    if (toRender) renderSubtitleOverlay(toRender, sourceText);
   }
   function scheduleRender(text, options = {}) {
     if (!text) return;
@@ -5308,6 +5302,7 @@ connect(0);`;
       lastSubtitleText = "";
       lastOriginalText = "";
       lastRenderedText = "";
+      resetCueTracking();
       subtitleChangeSerial = 0;
       pendingAutoSpeakSerial = 0;
       lastAutoSpokenSerial = 0;
@@ -6542,21 +6537,21 @@ connect(0);`;
         }, { selected: ttsSettings.lineClick })
       );
       speechRoot.addSubMenuItem(
-        menu.item("Speak Hovered Word", () => {
-          if (!lastHoverWord) {
-            core.osd("POLYSCRIPT: Hover a word first", 1500);
+        menu.item("Speak Last Clicked Word", () => {
+          if (!lastClickedWord) {
+            core.osd("POLYSCRIPT: Click a word first", 1500);
             return;
           }
-          speakText(getSpeakableText(lastHoverWord));
+          speakText(getSpeakableText(lastClickedWord));
         }, { keyBinding: "cmd+shift+w" })
       );
       speechRoot.addSubMenuItem(
-        menu.item("Speak Current Line", () => {
-          if (!lastHoverLine) {
-            core.osd("POLYSCRIPT: Hover a line first", 1500);
+        menu.item("Speak Last Clicked Line", () => {
+          if (!lastClickedLine) {
+            core.osd("POLYSCRIPT: Click a line first", 1500);
             return;
           }
-          speakText(getSpeakableText(lastHoverLine));
+          speakText(getSpeakableText(lastClickedLine));
         }, { keyBinding: "cmd+shift+e" })
       );
       speechRoot.addSubMenuItem(
@@ -7337,7 +7332,7 @@ connect(0);`;
     const timePos = typeof mpv.getNumber === "function" ? mpv.getNumber("time-pos") : null;
     let idx = -1;
     if (typeof timePos === "number") {
-      const result = findEntryAtTime(subtitleEntries, timePos * 1e3, lastLookaheadIndex > 0 ? lastLookaheadIndex - 1 : 0);
+      const result = findEntryAtTime(subtitleEntries, subtitleTimeMs(timePos), lastLookaheadIndex > 0 ? lastLookaheadIndex - 1 : 0);
       idx = result.index;
     }
     if (idx < 0 && currentText) {
@@ -7473,12 +7468,10 @@ connect(0);`;
         if (translatedLine) {
           const secondaryState = getSecondarySubtitleState(text, translatedLine);
           ensureSecondarySubtitleTranslation(text, lastOriginalCueToken);
-          if (isSecondarySubtitleSatisfied(secondaryState)) {
-            scheduleRender(translatedLine, {
-              sourceText: secondaryState.text || (!secondaryState.required ? lastOriginalSourceText : ""),
-              cueToken: lastOriginalCueToken
-            });
-          }
+          scheduleRender(translatedLine, {
+            sourceText: secondaryState.text || (!secondaryState.required ? lastOriginalSourceText : ""),
+            cueToken: lastOriginalCueToken
+          });
         }
       }
       if (generation === lineTranslationGeneration) {
@@ -7560,7 +7553,7 @@ connect(0);`;
     if (!source || !lastRenderedText) return;
     if (!lastRenderedCueToken || lastRenderedCueToken !== subLastDisplayedCueToken) return;
     const secondaryState = getSecondarySubtitleState(source, lastRenderedText);
-    if (!isSecondarySubtitleSatisfied(secondaryState)) return;
+    if (!isSecondarySubtitleSatisfied(secondaryState) || secondaryState.text === lastRenderedSourceText) return;
     scheduleRender(lastRenderedText, {
       sourceText: secondaryState.text || "",
       cueToken: subLastDisplayedCueToken
@@ -7668,7 +7661,7 @@ connect(0);`;
         });
         emitTranscriptEntries();
         const timePos = typeof mpv.getNumber === "function" ? mpv.getNumber("time-pos") : null;
-        const timeMs = typeof timePos === "number" ? timePos * 1e3 : null;
+        const timeMs = subtitleTimeMs(timePos);
         const activeEntry = timeMs != null ? findEntryAtTime(subtitleEntries, timeMs, lastActiveSubtitleIndex) : { entry: null, index: -1 };
         if ((activeEntry == null ? void 0 : activeEntry.entry) && batch.includes(activeEntry.entry)) {
           const scene = composeSubtitleScene({
@@ -7890,7 +7883,7 @@ connect(0);`;
     let nowMs = null;
     try {
       const timePos = typeof mpv.getNumber === "function" ? mpv.getNumber("time-pos") : null;
-      if (Number.isFinite(timePos)) nowMs = timePos * 1e3;
+      if (Number.isFinite(timePos)) nowMs = subtitleTimeMs(timePos);
     } catch (_) {
     }
     if (nowMs == null) return;
@@ -8262,7 +8255,8 @@ connect(0);`;
   function buildLookupLinksHtml(word, info = null) {
     const links = buildLookupLinks(word, info);
     if (!links.length) return "";
-    return `<div class="ps-dict-links">${links.map((link) => `<a class="ps-dict-link" href="${escapeHtml(link.href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(link.label)}</a>`).join("")}</div>`;
+    const openLink = "event.stopPropagation(); if (window.iina && window.iina.postMessage) { event.preventDefault(); window.iina.postMessage('ps:lookup', { label: this.textContent }); }";
+    return `<div class="ps-dict-links">${links.map((link) => `<a class="ps-dict-link" data-clickable onclick="${openLink}" href="${escapeHtml(link.href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(link.label)}</a>`).join("")}</div>`;
   }
   async function fetchWordInfo(word) {
     const key = normalizeWord(word);
@@ -8673,11 +8667,6 @@ Only output the transformed text, nothing else.`,
   function getSecondaryTargetLang() {
     return normalizeSubtitleTargetLang(secondaryTargetLang);
   }
-  function hasSecondaryOverlayRequirement() {
-    const target = getSecondaryTargetLang();
-    if (!target) return false;
-    return normalizeSubtitleComparisonText(target) !== normalizeSubtitleComparisonText(getEffectiveTargetLang());
-  }
   var APPLE_TRANSLATION_CAPS_TTL_MS = 5 * 60 * 1e3;
   var appleTranslationCapsCache = null;
   var appleTranslationStatusCache = /* @__PURE__ */ new Map();
@@ -8936,7 +8925,15 @@ Only output the transformed text, nothing else.`,
     }
     return "";
   }
-  function buildSubtitleCueToken({ exactTimelineMode, activeEntry, currentText, sourceText, timeMs }) {
+  function resetCueTracking() {
+    liveCueActive = false;
+    subLastDisplayedCueToken = "";
+    subLastDisplayedSub = null;
+    subLastDisplayedText = "";
+    subFirstShownAt = 0;
+    lastCueSecondarySourceText = "";
+  }
+  function buildSubtitleCueToken({ exactTimelineMode, activeEntry, currentText }) {
     if (exactTimelineMode && (activeEntry == null ? void 0 : activeEntry.entry)) {
       const entry = activeEntry.entry;
       const start = Number(entry == null ? void 0 : entry.startMs);
@@ -8949,11 +8946,7 @@ Only output the transformed text, nothing else.`,
         String(currentText || "")
       ]);
     }
-    return JSON.stringify([
-      "live",
-      String(currentText || ""),
-      Number.isFinite(Number(timeMs)) ? Math.round(Number(timeMs) / 100) : ""
-    ]);
+    return JSON.stringify(["live", liveCueSequence, currentText]);
   }
   function normalizeSubtitleComparisonText(text) {
     return String(text || "").replace(/\\n|\\N/g, "\n").replace(/\s+/g, " ").trim().toLowerCase();
@@ -8976,29 +8969,20 @@ Only output the transformed text, nothing else.`,
         currentText: currentText2,
         sourceText: secondaryState2.text,
         secondarySourceText: plainCurrentText,
-        cueToken: buildSubtitleCueToken({
-          exactTimelineMode: false,
-          activeEntry,
-          currentText: plainCurrentText,
-          sourceText: plainCurrentText,
-          timeMs
-        }),
-        hasRenderableCue: !!plainCurrentText.trim() && isSecondarySubtitleSatisfied(secondaryState2)
+        cueToken: buildSubtitleCueToken({ exactTimelineMode: false, currentText: currentText2 }),
+        hasRenderableCue: !!plainCurrentText.trim()
       };
     }
     const sourceText = getSynchronizedSourceSubtitleText({ activeEntry, timeMs }) || String(exactEntry.sourceContent || "").trim();
     const entryContent = String(exactEntry.content || "").trim();
     const sourceContent = String(exactEntry.sourceContent || "").trim();
     let currentText = "";
-    let primaryReady = false;
     if (usingFullFileTranslation || usingNativeTargetSubs) {
       currentText = entryContent;
-      primaryReady = !!currentText;
     } else {
       const translatedText = String(exactEntry.translatedContent || "").trim();
       const cachedText = lineTranslationCache.get(sourceContent || entryContent);
       currentText = translatedText || String(cachedText || "").trim() || sourceContent || entryContent;
-      primaryReady = !!currentText;
       if (!translatedText && !String(cachedText || "").trim() && (sourceContent || entryContent)) {
         translateLine(sourceContent || entryContent);
       }
@@ -9007,25 +8991,18 @@ Only output the transformed text, nothing else.`,
     const secondarySourceText = usingNativeTargetSubs ? cueSourceText || sourceText : cueSourceText;
     const secondaryState = getSecondarySubtitleState(secondarySourceText, currentText);
     const renderSourceText = secondaryState.text || (!secondaryState.required && showSourceSubtitles ? getDistinctSecondarySubtitleText(sourceText, currentText) : "");
-    const hasRenderableCue = primaryReady && !!currentText && isSecondarySubtitleSatisfied(secondaryState);
     const cueToken = buildSubtitleCueToken({
       exactTimelineMode: true,
       activeEntry,
-      currentText,
-      sourceText: secondarySourceText,
-      timeMs
+      currentText
     });
     return {
       currentText,
       sourceText: renderSourceText,
       secondarySourceText,
       cueToken,
-      hasRenderableCue
+      hasRenderableCue: !!currentText
     };
-  }
-  function renderCuePairOrPrimaryOnly(text, sourceText) {
-    if (renderSubtitleOverlay(text, sourceText)) return true;
-    return renderSubtitleOverlay(text, "", { forcePrimaryOnly: true });
   }
   function shouldJoinSubtitleLines(lineTexts) {
     return Array.isArray(lineTexts) && lineTexts.length > 1 && !lineTexts.some((t) => /^\s*-/.test(String(t || "")));
@@ -9037,23 +9014,60 @@ Only output the transformed text, nothing else.`,
     const cjk = /[\u3400-\u9FFF\uF900-\uFAFF\u{20000}-\u{2FA1F}\u3000-\u303F\u3040-\u30FF\uAC00-\uD7A3]/u;
     return cjk.test(prev[prev.length - 1]) && cjk.test(next[0]) ? "" : " ";
   }
-  function renderSubtitleOverlay(rawText, sourceText = lastSourceOverlayText, options = {}) {
+  function renderSubtitleOverlay(rawText, sourceText = lastSourceOverlayText) {
     const formatted = parseInlineSubtitleFormatting((rawText || "").replace(/\\n|\\N/g, "\n"));
     const text = formatted.text;
     const sourceFormatted = parseInlineSubtitleFormatting(String(sourceText || "").replace(/\\n|\\N/g, "\n"));
     const sourceLineText = getDistinctSecondarySubtitleText(sourceFormatted.text, text);
-    if (!(options == null ? void 0 : options.forcePrimaryOnly) && hasSecondaryOverlayRequirement() && !sourceLineText) {
-      return false;
+    // A synchronous poll can beat the queued translation to the same frame.
+    if (pendingRenderCueToken === subLastDisplayedCueToken && pendingRenderText === rawText &&
+        pendingRenderSourceText === sourceText) {
+      pendingRenderText = null;
     }
+    subLastDisplayedSub = text;
     lastRenderedText = text;
     lastRenderedSourceText = sourceLineText;
     lastRenderedCueToken = subLastDisplayedCueToken || "";
     const sourceLineHtml = sourceLineText ? `<div class="ps-line ps-line-source">${sourceLineText === sourceFormatted.text ? formattedSubtitleToHtml(sourceFormatted) : escapeHtml(sourceLineText)}</div>` : "";
-    const dismissAllPopupsJs = "document.querySelectorAll('.ps-word-container[data-open=true]').forEach((el)=>el.removeAttribute('data-open'));";
-    const closeOtherCardsJs = "document.querySelectorAll('.ps-word-container[data-open=true]').forEach((el)=>{ if(el!==container) el.removeAttribute('data-open'); }); ";
-    const scheduleOpenJs = "const container=this.closest('.ps-word-container')||this.parentElement; if(!container)return; clearTimeout(container._psCloseTimer); clearTimeout(container._psHoverTimer); container._psHoverTimer=setTimeout(()=>{ " + closeOtherCardsJs + "container.setAttribute('data-open','true'); }, 190);";
-    const keepOpenJs = "const container=this.closest('.ps-word-container')||this.parentElement; if(!container)return; clearTimeout(container._psCloseTimer); clearTimeout(container._psHoverTimer); " + closeOtherCardsJs + "container.setAttribute('data-open','true');";
-    const scheduleCloseJs = "const container=this.closest('.ps-word-container')||this.parentElement; if(!container)return; clearTimeout(container._psHoverTimer); clearTimeout(container._psCloseTimer); container._psCloseTimer=setTimeout(()=>{ container.removeAttribute('data-open'); }, 900);";
+    // The overlay is a separate document. Keep one close handler per open card.
+    const toggleCardJs = `
+      const card = this.closest('.ps-word-container');
+      const doc = card.ownerDocument;
+      const wasOpen = card.hasAttribute('data-open');
+      if (doc._psCloseCard) doc._psCloseCard();
+      if (wasOpen) return;
+      const tooltip = card.querySelector('.ps-tooltip');
+      if (tooltip) {
+        // IINA checks only the element directly under the pointer.
+        tooltip.querySelectorAll('*').forEach(el => el.setAttribute('data-clickable', ''));
+        const bridge = window.iina;
+        const outside = e => { if (!card.contains(e.target)) closeCard(); };
+        const escape = e => { if (e.key === 'Escape') closeCard(); };
+        const removed = new MutationObserver(() => { if (!card.isConnected) closeCard(); });
+        function closeCard() {
+          removed.disconnect();
+          if (bridge && bridge.onMessage) bridge.onMessage('ps:closeCard', null);
+          clearTimeout(card._psCloseTimer);
+          card.removeAttribute('data-open');
+          doc.removeEventListener('click', outside, true);
+          doc.removeEventListener('keydown', escape, true);
+          window.removeEventListener('blur', closeCard);
+          delete doc._psCloseCard;
+          delete card._psClose;
+        }
+        card._psClose = doc._psCloseCard = closeCard;
+        if (bridge && bridge.onMessage) bridge.onMessage('ps:closeCard', data => {
+          if (data && data.videoClick && (card.matches(':hover') || card.querySelector(':hover'))) return;
+          closeCard();
+        });
+        removed.observe(doc.body, { childList: true, subtree: true });
+        doc.addEventListener('click', outside, true);
+        doc.addEventListener('keydown', escape, true);
+        window.addEventListener('blur', closeCard);
+        card.setAttribute('data-open', 'true');
+      }
+    `;
+    const scheduleCloseJs = "clearTimeout(this._psCloseTimer); if (this._psClose) this._psCloseTimer = setTimeout(this._psClose, 900);";
     applySubtitleLayout();
     const formattedLines = splitFormattedSubtitleLines(formatted);
     const wordsToTranslit = /* @__PURE__ */ new Set();
@@ -9118,10 +9132,10 @@ Only output the transformed text, nothing else.`,
         }
         const translitHtml = `<span class="ps-transliteration" style="display:none"></span>`;
         const tooltipHtml = buildTooltipHtml(key, segText);
-        const tooltip = tooltipHtml ? `<div class="ps-tooltip" onclick="event.stopPropagation();" onmousedown="event.stopPropagation();" onmouseup="event.stopPropagation();" onmouseenter="${keepOpenJs}" onmouseleave="${scheduleCloseJs}" onwheel="event.stopPropagation(); event.preventDefault(); this.scrollTop += event.deltaY;">${tooltipHtml}</div>` : "";
-        const wordAttrs = `data-clickable data-word="${escapeHtml(segText)}" onclick="event.stopPropagation();" onmouseenter="${scheduleOpenJs} if (window.iina && window.iina.postMessage){window.iina.postMessage('ps:hover',{kind:'word',text:this.getAttribute('data-word')});} else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.iina){window.webkit.messageHandlers.iina.postMessage({name:'ps:hover',data:{kind:'word',text:this.getAttribute('data-word')}});} "`;
+        const tooltip = tooltipHtml ? `<div class="ps-tooltip" data-clickable onclick="event.stopPropagation();" onmousedown="event.stopPropagation();" onmouseup="event.stopPropagation();" onwheel="event.stopPropagation();">${tooltipHtml}</div>` : "";
+        const wordAttrs = `data-clickable data-word="${escapeHtml(segText)}" onclick="event.stopPropagation(); ${toggleCardJs} if (window.iina && window.iina.postMessage){window.iina.postMessage('ps:select',{kind:'word',text:this.getAttribute('data-word')});} else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.iina){window.webkit.messageHandlers.iina.postMessage({name:'ps:select',data:{kind:'word',text:this.getAttribute('data-word')}});} "`;
         const wordInnerHtml = wrapSubtitleStyleMask(wordRubyHtml || escapeHtml(segText), segMask);
-        return `<span class="ps-word-container" onmouseleave="${scheduleCloseJs}">${translitHtml}<span class="ps-word" ${wordAttrs}>${wordInnerHtml}</span>${tooltip}</span>`;
+        return `<span class="ps-word-container" onmouseenter="clearTimeout(this._psCloseTimer);" onmouseleave="${scheduleCloseJs}">${translitHtml}<span class="ps-word" ${wordAttrs}>${wordInnerHtml}</span>${tooltip}</span>`;
       }).join("");
       return words;
     });
@@ -9134,13 +9148,13 @@ Only output the transformed text, nothing else.`,
         joined += inner;
       });
       const combinedSay = getSpeakableText(text);
-      const combinedAttrs = `data-clickable data-line="${escapeHtml(text)}" data-say="${escapeHtml(combinedSay)}" onclick="${dismissAllPopupsJs} if (window.iina && window.iina.postMessage){window.iina.postMessage('ps:tts',{kind:'line',text:this.getAttribute('data-say')});} else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.iina){window.webkit.messageHandlers.iina.postMessage({name:'ps:tts',data:{kind:'line',text:this.getAttribute('data-say')}});} " onmouseenter="if (window.iina && window.iina.postMessage){window.iina.postMessage('ps:hover',{kind:'line',text:this.getAttribute('data-line')});} else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.iina){window.webkit.messageHandlers.iina.postMessage({name:'ps:hover',data:{kind:'line',text:this.getAttribute('data-line')}});} "`;
+      const combinedAttrs = `data-clickable data-line="${escapeHtml(text)}" data-say="${escapeHtml(combinedSay)}" onclick="if (window.iina && window.iina.postMessage){window.iina.postMessage('ps:tts',{kind:'line',text:this.getAttribute('data-say')});} else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.iina){window.webkit.messageHandlers.iina.postMessage({name:'ps:tts',data:{kind:'line',text:this.getAttribute('data-say')}});}  if (window.iina && window.iina.postMessage){window.iina.postMessage('ps:select',{kind:'line',text:this.getAttribute('data-line')});} else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.iina){window.webkit.messageHandlers.iina.postMessage({name:'ps:select',data:{kind:'line',text:this.getAttribute('data-line')}});} "`;
       htmlLines = `<div class="ps-line" ${combinedAttrs}>${joined}</div>`;
     } else {
       htmlLines = lineInners.map((inner, idx) => {
         const line = lineTexts[idx];
         const lineSay = getSpeakableText(line);
-        const lineAttrs = `data-clickable data-line="${escapeHtml(line)}" data-say="${escapeHtml(lineSay)}" onclick="${dismissAllPopupsJs} if (window.iina && window.iina.postMessage){window.iina.postMessage('ps:tts',{kind:'line',text:this.getAttribute('data-say')});} else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.iina){window.webkit.messageHandlers.iina.postMessage({name:'ps:tts',data:{kind:'line',text:this.getAttribute('data-say')}});} " onmouseenter="if (window.iina && window.iina.postMessage){window.iina.postMessage('ps:hover',{kind:'line',text:this.getAttribute('data-line')});} else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.iina){window.webkit.messageHandlers.iina.postMessage({name:'ps:hover',data:{kind:'line',text:this.getAttribute('data-line')}});} "`;
+        const lineAttrs = `data-clickable data-line="${escapeHtml(line)}" data-say="${escapeHtml(lineSay)}" onclick="if (window.iina && window.iina.postMessage){window.iina.postMessage('ps:tts',{kind:'line',text:this.getAttribute('data-say')});} else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.iina){window.webkit.messageHandlers.iina.postMessage({name:'ps:tts',data:{kind:'line',text:this.getAttribute('data-say')}});}  if (window.iina && window.iina.postMessage){window.iina.postMessage('ps:select',{kind:'line',text:this.getAttribute('data-line')});} else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.iina){window.webkit.messageHandlers.iina.postMessage({name:'ps:select',data:{kind:'line',text:this.getAttribute('data-line')}});} "`;
         return `<div class="ps-line" ${lineAttrs}>${inner}</div>`;
       }).join("");
     }
@@ -9149,7 +9163,7 @@ Only output the transformed text, nothing else.`,
     const backdropEnterClass = cueAnimKey !== lastAnimatedCueToken ? " ps-enter" : "";
     lastAnimatedCueToken = cueAnimKey;
     overlay.setContent(`
-    <div class="ps-container" data-segmentation="${isSegmentationEnabled() ? "on" : "off"}" style="${positionStyle}" onclick="${dismissAllPopupsJs}">
+    <div class="ps-container" data-segmentation="${isSegmentationEnabled() ? "on" : "off"}" style="${positionStyle}">
       <div class="ps-backdrop${backdropEnterClass}">
         ${htmlLines || '<div class="ps-line ps-muted">Listening for subtitles...</div>'}
         ${sourceLineHtml}
@@ -9181,6 +9195,7 @@ Only output the transformed text, nothing else.`,
     void speakText(speakable);
   }
   function clearSubtitleOverlay() {
+    subLastDisplayedSub = null;
     lastRenderedText = "";
     lastRenderedSourceText = "";
     lastRenderedCueToken = "";
@@ -9199,16 +9214,23 @@ Only output the transformed text, nothing else.`,
         overlay.setClickable(true);
       }
       if (typeof overlay.onMessage === "function") {
+        overlay.onMessage("ps:lookup", (payload) => {
+          if (!lastClickedWord || !payload) return;
+          // Resolve the destination locally instead of accepting URLs from the web view.
+          const info = dictCache.get(normalizeWord(lastClickedWord));
+          const link = buildLookupLinks(lastClickedWord, info).find(item => item.label === payload.label);
+          if (link) void openUrlExternal(link.href);
+        });
         overlay.onMessage("ps:tts", (payload) => {
           handleOverlaySpeak(payload);
         });
-        overlay.onMessage("ps:hover", (payload) => {
+        overlay.onMessage("ps:select", (payload) => {
           if (!payload || typeof payload !== "object") return;
           lastOverlayInteractionAt = Date.now();
           if (payload.kind === "word") {
-            lastHoverWord = payload.text || "";
+            lastClickedWord = payload.text || "";
           } else if (payload.kind === "line") {
-            lastHoverLine = payload.text || "";
+            lastClickedLine = payload.text || "";
           }
         });
       }
@@ -9236,10 +9258,15 @@ Only output the transformed text, nothing else.`,
         maybeAutoSelectSourceSubtitleTrack("poll");
       }
       maybeResyncNativeSubtitleVisibility();
-      const rawCurrentText = getLiveSubtitleText();
+      const exactTimelineMode = hasExactSubtitleTimeline();
+      const rawCurrentText = exactTimelineMode ? "" : getLiveSubtitleText();
+      // A gap separates identical live cues even while the old line is held on screen.
+      const liveActive = !!rawCurrentText.trim();
+      if (liveActive && !liveCueActive) liveCueSequence++;
+      liveCueActive = liveActive;
       const timePos = typeof mpv.getNumber === "function" ? mpv.getNumber("time-pos") : null;
       const isPaused = typeof mpv.getFlag === "function" ? mpv.getFlag("pause") : false;
-      const tMs = typeof timePos === "number" ? timePos * 1e3 : null;
+      const tMs = subtitleTimeMs(timePos);
       const activeEntry = subtitleEntries && tMs != null ? findEntryAtTime(subtitleEntries, tMs, lastActiveSubtitleIndex) : { entry: null, index: -1 };
       if (typeof (activeEntry == null ? void 0 : activeEntry.index) === "number") {
         if (activeEntry.entry) {
@@ -9250,7 +9277,6 @@ Only output the transformed text, nothing else.`,
       } else if (!(activeEntry == null ? void 0 : activeEntry.entry)) {
         lastActiveSubtitleIndex = -1;
       }
-      const exactTimelineMode = hasExactSubtitleTimeline();
       if (exactTimelineMode && (activeEntry == null ? void 0 : activeEntry.entry)) {
         prefetchExactTimelineTranslations(activeEntry, "poll");
       }
@@ -9296,7 +9322,6 @@ Only output the transformed text, nothing else.`,
       const hasRenderableCue = subtitleScene.hasRenderableCue;
       const elapsed = subFirstShownAt ? now - subFirstShownAt : Infinity;
       const needsMinHold = !!subLastDisplayedSub && elapsed < contentAwareMinDisplay(subLastDisplayedText);
-      const allowMaxDisplayCap = !sentenceMode;
       const useDisplaySmoothing = !exactTimelineMode;
       if (!exactTimelineMode && !usingFullFileTranslation && !usingNativeTargetSubs && trimmedText) {
         translateLine(currentText);
@@ -9304,23 +9329,8 @@ Only output the transformed text, nothing else.`,
         prefetchUpcomingTranslations(currentText);
       }
       if (hasRenderableCue) {
-        if (cueToken === subSuppressedCueToken) {
-          if (lastSubtitleText || lastSourceOverlayText) {
-            lastSubtitleText = "";
-            lastOriginalText = "";
-            lastOriginalCueToken = "";
-            lastOriginalSourceText = "";
-            pendingAutoSpeakSerial = 0;
-            clearSubtitleOverlay();
-          }
-          return;
-        }
-        if (cueToken !== subLastDisplayedCueToken) {
-          subSuppressedText = "";
-          subSuppressedCueToken = "";
-          if (useDisplaySmoothing && needsMinHold) {
-            return;
-          }
+        const changed = cueToken !== subLastDisplayedCueToken;
+        if (changed) {
           subFirstShownAt = now;
           subLastDisplayedText = currentText;
           subLastDisplayedCueToken = cueToken;
@@ -9333,81 +9343,33 @@ Only output the transformed text, nothing else.`,
           pendingAutoSpeakSerial = !sentenceMode && !isPaused ? subtitleChangeSerial : 0;
           console.log(`POLYSCRIPT: New subtitle: ${currentText}`);
           if (!exactTimelineMode && typeof timePos === "number" && trimmedText && !(activeEntry == null ? void 0 : activeEntry.entry)) {
-            const tMs2 = Math.round(timePos * 1e3);
             liveTranscriptEntries.push({
               i: liveTranscriptEntries.length,
-              s: tMs2,
-              e: tMs2 + contentAwareMinDisplay(trimmedText),
+              s: tMs,
+              e: tMs + contentAwareMinDisplay(trimmedText),
               src: trimmedText,
               t: trimmedText
               // will be replaced with translation below
             });
             emitLiveTranscriptEntries();
           }
-          if (overlayLoaded) {
-            if (usingFullFileTranslation) {
-              subLastDisplayedSub = renderCuePairOrPrimaryOnly(currentText, lastSourceOverlayText) ? currentText : null;
-            } else if (usingNativeTargetSubs) {
-              subLastDisplayedSub = renderCuePairOrPrimaryOnly(currentText, lastSourceOverlayText) ? currentText : null;
-            } else if (exactTimelineMode) {
-              subLastDisplayedSub = renderCuePairOrPrimaryOnly(currentText, lastSourceOverlayText) ? currentText : null;
+        }
+        if (overlayLoaded && (changed || lastRenderedCueToken !== cueToken)) {
+          if (usingFullFileTranslation || usingNativeTargetSubs || exactTimelineMode) {
+            renderSubtitleOverlay(currentText, lastSourceOverlayText);
+            if (exactTimelineMode && !usingFullFileTranslation && !usingNativeTargetSubs) {
               maybeStartExactTimelineFullFileTranslation("playback");
-            } else {
-              const cached = lineTranslationCache.get(currentText);
-              if (cached) {
-                const secondaryState = getSecondarySubtitleState(currentText, cached);
-                ensureSecondarySubtitleTranslation(currentText, cueToken);
-                if (isSecondarySubtitleSatisfied(secondaryState)) {
-                  subLastDisplayedSub = renderCuePairOrPrimaryOnly(cached, secondaryState.text) ? cached : null;
-                } else {
-                  subLastDisplayedSub = null;
-                  if (lastRenderedText) {
-                    const speakSerial = pendingAutoSpeakSerial;
-                    clearSubtitleOverlay();
-                    pendingAutoSpeakSerial = speakSerial;
-                  }
-                }
-              } else {
-                subLastDisplayedSub = null;
-                if (lastRenderedText) {
-                  const speakSerial = pendingAutoSpeakSerial;
-                  clearSubtitleOverlay();
-                  pendingAutoSpeakSerial = speakSerial;
-                }
-                translateLine(currentText);
-                ensureSecondarySubtitleTranslation(currentText, cueToken);
-              }
-              prefetchUpcomingTranslations(currentText);
             }
-          }
-        } else {
-          if (overlayLoaded && hasRenderableCue && !subLastDisplayedSub) {
-            if (usingFullFileTranslation || usingNativeTargetSubs || exactTimelineMode) {
-              subLastDisplayedSub = renderCuePairOrPrimaryOnly(currentText, lastSourceOverlayText) ? currentText : null;
-            } else {
-              const cached = lineTranslationCache.get(currentText);
-              if (cached) {
-                const secondaryState = getSecondarySubtitleState(currentText, cached);
-                ensureSecondarySubtitleTranslation(currentText, cueToken);
-                if (isSecondarySubtitleSatisfied(secondaryState)) {
-                  subLastDisplayedSub = renderCuePairOrPrimaryOnly(cached, secondaryState.text) ? cached : null;
-                }
-              }
+          } else {
+            const cached = lineTranslationCache.get(currentText);
+            if (cached) {
+              const secondary = getSecondarySubtitleState(currentText, cached);
+              renderSubtitleOverlay(cached, secondary.text);
+            } else if (lastRenderedText) {
+              const speakSerial = pendingAutoSpeakSerial;
+              clearSubtitleOverlay();
+              pendingAutoSpeakSerial = speakSerial;
             }
-          }
-          if (useDisplaySmoothing && allowMaxDisplayCap && elapsed > MAX_SUB_DISPLAY_MS) {
-            subSuppressedText = trimmedText;
-            subSuppressedCueToken = cueToken;
-            subLastDisplayedText = "";
-            subLastDisplayedCueToken = "";
-            subFirstShownAt = 0;
-            subLastDisplayedSub = null;
-            lastSubtitleText = "";
-            lastOriginalText = "";
-            lastOriginalCueToken = "";
-            lastOriginalSourceText = "";
-            pendingAutoSpeakSerial = 0;
-            clearSubtitleOverlay();
           }
         }
       } else {
@@ -10269,7 +10231,7 @@ Only output the transformed text, nothing else.`,
     }
   }
   function hasTimedSubtitleEntry(entry) {
-    return Number.isFinite(Number(entry == null ? void 0 : entry.startMs)) && Number.isFinite(Number(entry == null ? void 0 : entry.endMs));
+    return !!entry && Number.isFinite(entry.startMs) && Number.isFinite(entry.endMs);
   }
   function hasExactSubtitleTimeline() {
     return Array.isArray(subtitleEntries) && subtitleEntries.length > 0 && subtitleEntries.some((entry) => hasTimedSubtitleEntry(entry)) && !sentenceLiveMode;
@@ -10452,6 +10414,13 @@ Only output the transformed text, nothing else.`,
   function stripSubtitleFormatting(value) {
     return parseInlineSubtitleFormatting(value).text;
   }
+  function subtitleDelaySeconds() {
+    const delay = safeGetNumber("sub-delay");
+    return Number.isFinite(delay) ? delay : 0;
+  }
+  function subtitleTimeMs(timePos) {
+    return Number.isFinite(timePos) ? Math.round((timePos - subtitleDelaySeconds()) * 1e3) : null;
+  }
   function getLiveSubtitleText() {
     if (typeof mpv.getString !== "function") return "";
     return mpv.getString("sub-text") || "";
@@ -10520,7 +10489,8 @@ Only output the transformed text, nothing else.`,
       ).trim();
       entries.push({ index, time, content, startMs, endMs });
     }
-    return entries;
+    // Binary lookup requires chronological order. Keep untimed rows for translation.
+    return entries.sort((a, b) => (a.startMs == null ? Infinity : a.startMs) - (b.startMs == null ? Infinity : b.startMs));
   }
   function msToSrtTimestamp(ms) {
     const h = Math.floor(ms / 36e5);
@@ -10663,23 +10633,26 @@ ${e.content}
 `).join("\n");
   }
   function findEntryAtTime(entries, tMs, lastIndex) {
-    if (!entries || !entries.length || tMs == null) return { entry: null, index: -1 };
-    let i = Math.max(0, lastIndex || 0);
-    if (entries[i] && entries[i].startMs != null && tMs < entries[i].startMs) {
-      i = Math.max(0, i - 2);
+    if (!entries || !entries.length || !Number.isFinite(tMs)) return { entry: null, index: -1 };
+    const previous = entries[lastIndex];
+    const next = entries[lastIndex + 1];
+    if (hasTimedSubtitleEntry(previous) && tMs >= previous.startMs && tMs < previous.endMs &&
+        (!hasTimedSubtitleEntry(next) || tMs < next.startMs)) {
+      return { entry: previous, index: lastIndex };
     }
-    while (i < entries.length) {
-      const e = entries[i];
-      if (e.startMs != null && e.endMs != null) {
-        const nextEntry = entries[i + 1];
-        const nextStart = Number(nextEntry == null ? void 0 : nextEntry.startMs);
-        const effectiveEnd = Number.isFinite(nextStart) ? Math.min(Number(e.endMs), nextStart) : Number(e.endMs);
-        if (tMs >= e.startMs && tMs < effectiveEnd) return { entry: e, index: i };
-        if (tMs < e.startMs) return { entry: null, index: i };
-      }
-      i += 1;
+    // Upper bound gives the next cue in a gap and the latest start in an overlap.
+    let low = 0;
+    let high = entries.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      const entry = entries[mid];
+      if (hasTimedSubtitleEntry(entry) && entry.startMs <= tMs) low = mid + 1;
+      else high = mid;
     }
-    return { entry: null, index: -1 };
+    if (low > 0 && tMs < entries[low - 1].endMs) {
+      return { entry: entries[low - 1], index: low - 1 };
+    }
+    return { entry: null, index: hasTimedSubtitleEntry(entries[low]) ? low : -1 };
   }
   async function translateBatchApple(texts, targetLang2) {
     var _a5;
@@ -11176,7 +11149,7 @@ ${e.content}
     try {
       const timePos = typeof mpv.getNumber === "function" ? mpv.getNumber("time-pos") : null;
       if (typeof timePos !== "number") return;
-      const tMs = Math.round(timePos * 1e3);
+      const tMs = subtitleTimeMs(timePos);
       if (Math.abs(tMs - lastTranscriptTimePos) < TRANSCRIPT_TIME_EMIT_GRANULARITY_MS) return;
       lastTranscriptTimePos = tMs;
       sendSidebarMessage("ps:transcriptTime", { t: tMs });
@@ -11198,7 +11171,7 @@ ${e.content}
     try {
       const timeSec = Number(timeMs) / 1e3;
       if (!isFinite(timeSec) || timeSec < 0) return;
-      mpv.set("time-pos", timeSec);
+      mpv.set("time-pos", Math.max(0, timeSec + subtitleDelaySeconds()));
     } catch (e) {
       console.log(`POLYSCRIPT-ERROR: transcript seek failed: ${e.message}`);
     }
@@ -11290,6 +11263,21 @@ ${e.content}
     restartSubtitlePoller();
     startTranscriptTimePoll();
   }
+  function dismissDictionaryCard(videoClick = false) {
+    if (polyscriptEnabled && overlayLoaded && typeof overlay.postMessage === "function") {
+      overlay.postMessage("ps:closeCard", { videoClick });
+    }
+  }
+  // Video clicks bypass the overlay DOM. Observe before IINA handles the click.
+  if (input && typeof input.onMouseDown === "function") {
+    input.onMouseDown(input.MOUSE, () => {
+      dismissDictionaryCard(true);
+      return false;
+    }, input.PRIORITY_HIGH);
+  }
+  event.on("mpv.pause.changed", () => {
+    if (safeGetBoolean("pause") === false) dismissDictionaryCard();
+  });
   event.on("iina.file-loaded", () => {
     invalidateTrackListCache();
     usingFullFileTranslation = false;
@@ -11306,10 +11294,7 @@ ${e.content}
     clearAutoSourceProbeRetry();
     clearSentenceAutoResume();
     currentTranslateJobId += 1;
-    subFirstShownAt = 0;
-    subLastDisplayedText = "";
-    subLastDisplayedSub = null;
-    subSuppressedText = "";
+    resetCueTracking();
     lastLookaheadIndex = -1;
     liveTranscriptEntries = [];
     syncNativeSubtitleVisibility();
