@@ -4,11 +4,9 @@
   "version": "1.1.0",
   "ghRepo": "yan0f/polyplugin",
   "ghVersion": 28,
-  "description": "Dual subtitles with click-to-open dictionary, AI translation, and language learning features for IINA",
+  "description": "Dual subtitles, dictionary and Google word pronunciation for IINA",
   "author": {
-    "name": "Polyscript",
-    "email": "help@polyscript.app",
-    "url": "https://polyscript.app"
+    "name": "Polyscript"
   },
   "entry": "dist/index.js",
   "globalEntry": "dist/global.js",
@@ -21,74 +19,27 @@
     "subtitle",
     "preferences"
   ],
-  "sidebarTab": {
-    "name": "Polyscript"
-  },
-  "subtitleProviders": [
-    {
-      "id": "polyscript-local-provider",
-      "name": "Polyscript (Local Files)"
-    }
-  ],
   "allowedDomains": [
-    "*",
-    "polyscript.app",
-    "api.polyscript.app",
     "translate.googleapis.com"
   ],
   "preferenceDefaults": {
-    "primaryLang": "en",
-    "secondaryLang": "",
     "targetLang": "en",
-    "fontSize": "large",
-    "overlayFontSize": "large",
-    "overlayBgColor": "0, 0, 0",
-    "overlayBgOpacity": 0.85,
-    "overlayTextColor": "#ffffff",
-    "overlayPlacement": "auto",
-    "overlayCustomOffset": 140,
-    "overlayDock": "bottom",
     "showTransliteration": true,
     "segmentationEnabled": true,
-    "ttsEnabled": true,
-    "ttsOnWordClick": true,
-    "ttsOnLineClick": true,
-    "ttsRate": 190,
-    "ttsVoice": "",
-    "ttsAutoVoice": false,
-    "ttsEngine": "say",
-    "ttsNativeBaseUrl": "http://127.0.0.1:8123",
-    "ttsNativeHelperPath": "",
-    "ttsNativeAutoStart": true,
-    "ttsPreferPersonal": true,
-    "ttsNativeEngine": "nss",
-    "ttsVoiceMap": "",
-    "ttsDebug": false,
-    "autoArrangeSubs": true,
-    "primarySubPosition": "bottom",
-    "secondarySubPosition": "bottom",
-    "translationProvider": "google",
-    "polyscriptToken": "",
-    "polyscriptLoginEmail": "",
-    "polyscriptBaseUrl": "https://polyscript.app",
-    "llmModel": "gpt-4o-mini",
-    "llmTemperature": 0.3,
-    "llmMaxTokens": 2000,
-    "llmMode": "translate",
-    "llmMetaPrompt": "",
-    "llmCustomPrompt": "",
-    "llmCustomTarget": "",
     "sentenceMode": false,
     "sentenceAutoResume": false,
     "sentenceAutoResumeDelay": 2,
-    "sentenceTtsOnPause": false,
-    "psPresets": "",
-    "psRecentLangs": "",
     "polyscriptEnabled": true,
     "autoLoadSubtitles": false,
     "autoPickSourceSubtitles": true,
     "useNativeSubsWhenAvailable": true,
-    "ttsCloudFallback": true,
-    "psTelemetryDeviceId": ""
-  }
+    "secondaryTargetLang": "",
+    "showSourceSubtitles": false,
+    "hideNativeSubtitleRendering": true,
+    "settingsRevision": 0
+  },
+  "sidebarTab": {
+    "name": "Polyscript"
+  },
+  "preferencesPage": "dist/settings/index.html"
 }

@@ -6,7 +6,7 @@
 2. In IINA, open `Preferences -> Plugins`.
 3. Choose `Install from GitHub...`.
 4. Paste `yan0f/polyplugin`.
-5. Restart IINA, open a video, and switch to the `Polyscript` sidebar tab.
+5. Restart IINA and open a video.
 
 IINA also accepts:
 
@@ -20,10 +20,20 @@ If GitHub install fails, download the packaged release from:
 ## First-time use
 
 - Open a video with embedded subtitles or load an `.srt` file.
-- Turn on the Polyscript sidebar tab if it is hidden.
-- Pick your target language and enable the subtitle overlay.
-- Basic Google-powered subtitle translation works without account sign-in.
-- Use sign-in or free trial when you want synced account features or custom AI targets.
+- Open the Polyscript sidebar or IINA Settings → Plugins → Polyscript → Settings
+  to choose languages and configure sentence mode. Changes apply to open players.
+- Click a word to pause playback. While its dictionary entry is open, the
+  current text from IINA’s secondary subtitle track temporarily replaces the
+  plugin’s second line. Click the same word again to resume playback.
+  Selecting another word switches entries while playback stays paused.
+- IINA’s secondary delay applies independently to the selected secondary track
+  and to a separate original subtitle file. A translation of the primary cue
+  stays synchronized with that cue. The dictionary uses IINA’s secondary
+  position when set, or places the line under the primary text at position 0.
+- Adjust the subtitle font, colors, size and position in IINA Settings → Subtitles.
+- Google Translate receives text for translations, readings and dictionary lookups.
+  Click the speaker next to a reading in the subtitles or dictionary to send
+  the word to Google Translate for pronunciation.
 
 ## Local build
 
@@ -35,14 +45,10 @@ npm test
 npm run build
 ```
 
-Edit the runtime in `src/index.js` and `src/global.js` and the sidebar in
-`src/sidebar/`. The build bundles React in production mode and creates
+Edit the runtime in `src/index.js` and `src/global.js` and the settings page in
+`src/settings/`. Both use `src/settings/languages.js`. The build creates
 `build/polyscript-<version>.iinaplgz`. Open the package in IINA to test it.
 The runtime paths under `dist/` exist inside the package only.
-
-The Apple Silicon helper in `vendor/PolyscriptTTSHelper` is a prebuilt
-dependency from the upstream plugin. This repository does not include
-its source code.
 
 ## Releases
 

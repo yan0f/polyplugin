@@ -1,0 +1,24 @@
+:root { color-scheme: light dark; font: 13px -apple-system, system-ui, sans-serif; }
+body { margin: 0; padding: 16px; }
+fieldset { margin: 0 0 14px; padding: 0; min-width: 0; border: 0; }
+fieldset + fieldset, details { border-top: 1px solid #8885; padding-top: 10px; }
+legend, summary { font-weight: 600; padding: 0; }
+legend { float: left; width: 100%; margin-bottom: 6px; }
+summary { cursor: pointer; margin-bottom: 8px; }
+label { clear: both; display: flex; align-items: center; gap: 7px; padding: 4px 0; }
+input, select { font: inherit; margin: 0; min-width: 0; }
+select, input:not([type=checkbox]) { margin-left: auto; width: 50%; max-width: 250px; }
+input[type=number] { max-width: 82px; }
+body p { opacity: .75; line-height: 1.4; margin: 4px 0 8px; }
+#status { min-height: 1.4em; }
+
+.sidebar { padding: 12px 14px; background: transparent; }
+.sidebar label, .sidebar summary { cursor: default; }
+.sidebar input[type=checkbox] { flex: none; }
+.sidebar p { font-size: 12px; }
+@media (max-width: 380px) {
+  label { align-items: flex-start; padding: 5px 0; }
+  label:has(select, input:not([type=checkbox])) { flex-direction: column; gap: 4px; }
+  select, input:not([type=checkbox]) { box-sizing: border-box; width: 100%; max-width: none; margin: 0; }
+  input[type=checkbox] { margin-top: 1px; }
+}

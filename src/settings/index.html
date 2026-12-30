@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <title>Polyscript Settings</title>
+  <link rel="stylesheet" href="index.css">
+  <script defer src="languages.js"></script>
+  <script defer src="index.js"></script>
+</head>
+<body>
+  <form id="settings">
+    <fieldset>
+      <legend>Subtitles</legend>
+      <label><input type="checkbox" name="polyscriptEnabled"> Show the subtitle overlay</label>
+      <label>Primary language <select name="targetLang"></select></label>
+      <label>Second language <select name="secondaryTargetLang"><option value="">Off</option></select></label>
+      <label><input type="checkbox" name="showSourceSubtitles"> Show the original when the second language is off</label>
+      <label><input type="checkbox" name="useNativeSubsWhenAvailable"> Prefer an existing track in the primary language</label>
+      <label><input type="checkbox" name="autoPickSourceSubtitles"> Select a source track automatically</label>
+      <label><input type="checkbox" name="autoLoadSubtitles"> Translate the subtitle file when opening a video</label>
+      <label><input type="checkbox" name="hideNativeSubtitleRendering"> Hide native subtitles while the overlay is visible</label>
+    </fieldset>
+    <fieldset>
+      <legend>Reading</legend>
+      <label><input type="checkbox" name="showTransliteration"> Show pronunciation above words</label>
+      <label><input type="checkbox" name="segmentationEnabled"> Separate words in unspaced scripts</label>
+      <p>Click the speaker next to a reading to hear the word via Google Translate.</p>
+      <p>Change the font, size, colors and position in IINA Settings → Subtitles.</p>
+    </fieldset>
+    <fieldset>
+      <legend>Sentence mode</legend>
+      <label><input type="checkbox" name="sentenceMode"> Pause after each subtitle</label>
+      <label><input type="checkbox" name="sentenceAutoResume"> Resume automatically</label>
+      <label>Resume delay (seconds) <input type="number" min="0" max="15" step="0.5" name="sentenceAutoResumeDelay"></label>
+    </fieldset>
+  </form>
+  <p role="status" id="status"></p>
+</body>
+</html>
